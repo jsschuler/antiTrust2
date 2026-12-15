@@ -1,9 +1,8 @@
 #!/usr/bin/env Rscript
 
-suppressPackageStartupMessages({
-  library(ggplot2)
-  library(cowplot)
-})
+script_arg <- grep("^--file=", commandArgs(), value = TRUE)
+codeDir <- if (length(script_arg) == 1) dirname(normalizePath(sub("^--file=", "", script_arg))) else getwd()
+suppressPackageStartupMessages(source(file.path(codeDir, "analysisFunctions.R")))
 
 # Usage:
 #   Rscript replot_from_artifacts.R
@@ -51,12 +50,14 @@ hiSharing <- read_obj("hiSharing")
 
 # Load table for labels (optional)
 effectTable <- read_obj("effectTable")
+if (!is.null(effectTable)) writePValueReport(effectTable, out_dir)
 
 title_with_p <- function(default_title, idx) {
   if (!is.null(effectTable) && nrow(effectTable) >= idx) {
     d <- round(effectTable$effect_size[idx], 1)
-    p <- effectTable$p_report[idx]
-    return(paste0(default_title, " (d=", d, "pp, p ", p, ")"))
+    # Recompute labels from p_plus1, including when opening older artifacts.
+    p <- formatPlotP(effectTable$p_plus1[idx])
+    return(paste0(default_title, "\n(d=", d, "pp, p ", p, ")"))
   }
   default_title
 }
@@ -73,12 +74,12 @@ save_plot <- function(p, name, w = 7, h = 7) {
 }
 
 # Single-panel density plots
-loVPN2 <- maybe_retitle(loVPN, title_with_p("Lower Privacy Preference", 1))
-hiVPN2 <- maybe_retitle(hiVPN, title_with_p("Higher Privacy Preference", 2))
-loDel2 <- maybe_retitle(loDel, title_with_p("Lower Privacy Preference", 3))
-hiDel2 <- maybe_retitle(hiDel, title_with_p("Higher Privacy Preference", 4))
-loSharing2 <- maybe_retitle(loSharing, title_with_p("Lower Privacy Preference", 5))
-hiSharing2 <- maybe_retitle(hiSharing, title_with_p("Higher Privacy Preference", 6))
+loVPN2 <- maybe_retitle(loVPN, title_with_p(populationLabs[["Low"]], 1))
+hiVPN2 <- maybe_retitle(hiVPN, title_with_p(populationLabs[["High"]], 2))
+loDel2 <- maybe_retitle(loDel, title_with_p(populationLabs[["Low"]], 3))
+hiDel2 <- maybe_retitle(hiDel, title_with_p(populationLabs[["High"]], 4))
+loSharing2 <- maybe_retitle(loSharing, title_with_p(populationLabs[["Low"]], 5))
+hiSharing2 <- maybe_retitle(hiSharing, title_with_p(populationLabs[["High"]], 6))
 
 save_plot(loVPN2, "vpn_low_density.png")
 save_plot(hiVPN2, "vpn_high_density.png")
@@ -89,15 +90,15 @@ save_plot(hiSharing2, "sharing_high_density.png")
 
 # Combined panels
 if (!is.null(loVPN2) && !is.null(hiVPN2)) {
-  vpnDist <- plot_grid(loVPN2, hiVPN2, align = "v", axis = "lr", ncol = 1)
+  vpnDist <- sharedLegendGrid(list(loVPN2, hiVPN2), align = "v", ncol = 1)
   save_plot(vpnDist, "vpnDist.png")
 }
 if (!is.null(loDel2) && !is.null(hiDel2)) {
-  delDist <- plot_grid(loDel2, hiDel2, align = "v", axis = "lr", ncol = 1)
+  delDist <- sharedLegendGrid(list(loDel2, hiDel2), align = "v", ncol = 1)
   save_plot(delDist, "deletionDist.png")
 }
 if (!is.null(loSharing2) && !is.null(hiSharing2)) {
-  sharingDist <- plot_grid(loSharing2, hiSharing2, align = "v", axis = "lr", ncol = 1)
+  sharingDist <- sharedLegendGrid(list(loSharing2, hiSharing2), align = "v", ncol = 1)
   save_plot(sharingDist, "sharingDist.png")
 }
 

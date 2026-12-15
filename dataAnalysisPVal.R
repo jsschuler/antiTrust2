@@ -57,11 +57,12 @@ for (iv in interventions){
     ggplot(levDat) + geom_density(aes(x = googPct, linetype = category), alpha = .2) +
       xlim(x0, x1) +
       labs(x = "% Hoogle Usage", y = "Density", linetype = iv$name,
-           title = paste0(privLabs[[lev]], " Privacy Preference (d=", round(row$effect_size, 1), "pp, p ", row$p_report, ")")) +
+           title = paste0(populationLabs[[lev]], "\n(d=", round(row$effect_size, 1), "pp, p ", row$p_report, ")")) +
       plotTheme() -> densityPlot
     assign(paste0(if (lev == "Low") "lo" else "hi", iv$plotName), densityPlot)
   }
-  plot_grid(get(paste0("lo", iv$plotName)), get(paste0("hi", iv$plotName)), align = "v", axis = "lr", ncol = 1)
+  sharedLegendGrid(list(get(paste0("lo", iv$plotName)), get(paste0("hi", iv$plotName))),
+                   align = "v", ncol = 1)
   ggsave(file.path(imageDir, paste0(iv$file, "Dist.png")), width = 7, height = 7, bg = bgFill)
 }
 
@@ -72,13 +73,23 @@ merge(dat$agentDat, dat$agentPct, by = c("key", "agent")) %>%
 agtSmry[, privDex := blissPoint / unifExp]
 
 agentPanel <- function(smry, title){
-  ggplot(smry) + geom_line(aes(x = privDex, y = mn), linewidth = 0.4) +
-    geom_line(aes(x = privDex, y = q05), alpha = .8, linetype = "dotted", linewidth = 0.25) +
-    geom_line(aes(x = privDex, y = q95), alpha = .8, linetype = "dotted", linewidth = 0.25) +
-    geom_ribbon(aes(x = privDex, ymin = q25, ymax = q75), alpha = .4) +
-    geom_line(aes(x = privDex, y = q50), linetype = "dotted", linewidth = 0.4) +
+  ggplot(smry) + geom_line(aes(x = privDex, y = mn, linetype = "Mean"), linewidth = 0.4) +
+    geom_line(aes(x = privDex, y = q05, linetype = "5th / 95th percentiles"), alpha = .8, linewidth = 0.25) +
+    geom_line(aes(x = privDex, y = q95, linetype = "5th / 95th percentiles"), alpha = .8, linewidth = 0.25) +
+    geom_ribbon(aes(x = privDex, ymin = q25, ymax = q75, fill = "25th–75th percentiles"), alpha = .4) +
+    geom_line(aes(x = privDex, y = q50, linetype = "Median"), linewidth = 0.4) +
+    scale_linetype_manual(name = NULL,
+                          breaks = c("Mean", "Median", "5th / 95th percentiles"),
+                          values = c("Mean" = "solid", "Median" = "longdash", "5th / 95th percentiles" = "dotted")) +
+    scale_fill_manual(name = NULL, values = c("25th–75th percentiles" = "black")) +
+    guides(linetype = guide_legend(order = 1, nrow = 1), fill = guide_legend(order = 2)) +
     plotTheme() +
+    theme(legend.position = "bottom", legend.box = "vertical") +
     labs(x = "Agent Privacy Index", y = "% Hoogle Usage", title = title) + ylim(0, 100)
+}
+
+agentGrid <- function(...){
+  sharedLegendGrid(list(...))
 }
 
 titledGrid <- function(label, grid){
@@ -100,21 +111,22 @@ for (iv in interventions){
     effectRow(paste0("Privacy - ", iv$name, " (", tolower(privLabs[[lev]]), " privacy)"), test$obs, test$null) -> row
     agentEffects[[length(agentEffects) + 1]] <- row
 
-    basePanels[[lev]] <- agentPanel(test$untreated, paste(privLabs[[lev]], "Privacy Preference"))
-    plot_grid(agentPanel(test$untreated, paste("No", iv$name)), agentPanel(test$treated, iv$name),
+    basePanels[[lev]] <- agentPanel(test$untreated, populationLabs[[lev]])
+    plot_grid(agentPanel(test$untreated, paste("No", iv$name)) + theme(legend.position = "none"),
+              agentPanel(test$treated, iv$name) + theme(legend.position = "none"),
               align = "h", axis = "lr", ncol = 2) -> grid
-    levelGrids[[lev]] <- titledGrid(paste0(privLabs[[lev]], " Privacy Preference (d=", round(row$effect_size, 3),
+    levelGrids[[lev]] <- titledGrid(paste0(populationLabs[[lev]], " (d=", round(row$effect_size, 3),
                                            ", p ", row$p_report, ")"), grid)
   }
 
   # the untreated runs are the baseline, so any pair gives the baseline curves
   if (iv$cat == 1){
     titledGrid("Hoogle Usage With Respect to Agent Privacy Preference",
-               plot_grid(basePanels$Low, basePanels$High, align = "h", axis = "lr", ncol = 2))
+               agentGrid(basePanels$Low, basePanels$High))
     ggsave(file.path(imageDir, "base.png"), width = 12, height = 6, bg = bgFill)
   }
 
-  plot_grid(levelGrids$Low, levelGrids$High, ncol = 1)
+  sharedLegendGrid(levelGrids, ncol = 1, align = "v", legendPlot = basePanels$Low)
   ggsave(file.path(imageDir, paste0(iv$file, "Agent.png")), width = 12, height = 12, bg = bgFill)
 }
 
@@ -145,14 +157,14 @@ for (iv in interventions){
       geom_vline(xintercept = treatTick, color = "black", alpha = .4) +
       plotTheme() +
       labs(x = "Time", y = "% Hoogle Usage", linetype = paste(iv$name, "Access"),
-           title = paste0(privLabs[[lev]], " Privacy Preference (d=", round(row$effect_size, 1), ", p ", row$p_report, ")")) +
+           title = paste0(populationLabs[[lev]], "\n(d=", round(row$effect_size, 1), ", p ", row$p_report, ")")) +
       scale_linetype_manual(values = setNames(c("solid", "dotted"), c(iv$name, paste("No", iv$name)))) +
       annotate("text", label = "Duck Duck Go", x = 30, y = yBot, angle = 90, vjust = -.4, hjust = 0,
                color = "black", size = 4, family = "Helvetica") +
       annotate("text", label = iv$name, x = treatTick, y = yBot, angle = 90, vjust = 1.4, hjust = 0,
                color = "black", size = 4, family = "Helvetica") -> timePlots[[lev]]
   }
-  plot_grid(timePlots$Low, timePlots$High, align = "v", axis = "lr", ncol = 1)
+  sharedLegendGrid(timePlots, align = "v", ncol = 1)
   ggsave(filename = file.path(imageDir, iv$timeFile), width = 7, height = 10, bg = bgFill)
 }
 
@@ -161,7 +173,7 @@ for (iv in interventions){
 # rows 1-6 run level, 7-12 agent level, 13-18 time; replot_from_artifacts.R
 # relies on the run-level rows coming first
 effectTable <- rbind(rbindlist(runEffects), rbindlist(agentEffects), rbindlist(timeEffects))
-print(effectTable)
+writePValueReport(effectTable, dataRoot)
 write.csv(effectTable, file.path(dataRoot, "effect_size_summary.csv"), row.names = FALSE)
 
 timeSmry <- rbindlist(timeSmryList)
@@ -170,6 +182,7 @@ timeSmry <- rbindlist(timeSmryList)
 artifactRoot <- file.path(dataRoot, "analysis_artifacts")
 artifactDir <- file.path(artifactRoot, format(Sys.time(), "%Y%m%d_%H%M%S"))
 dir.create(artifactDir, recursive = TRUE, showWarnings = FALSE)
+invisible(file.copy(file.path(dataRoot, c("p_value_report.txt", "p_value_report.csv")), artifactDir))
 
 for (objName in c("effectTable", "controlSmry", "vpnDat", "deletionDat", "sharingDat", "timeSmry")){
   saveRDS(get(objName), file.path(artifactDir, paste0(objName, ".rds")))

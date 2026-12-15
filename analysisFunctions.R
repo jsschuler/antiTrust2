@@ -13,6 +13,20 @@ library(data.table)
 
 basePoint <- "black"
 bgFill <- "white"
+populationLabs <- c(Low = "Uniform Privacy Preferences", High = "More Privacy-Conscious Population")
+
+plotLegend <- function(plot){
+  grob <- ggplotGrob(plot + theme(legend.position = "bottom", legend.box = "horizontal"))
+  legendIdx <- which(grepl("^guide-box", grob$layout$name) &
+                       vapply(grob$grobs, inherits, logical(1), "gtable"))
+  grob$grobs[[legendIdx[1]]]
+}
+
+sharedLegendGrid <- function(panels, ncol = 2, align = "h", axis = "lr", legendPlot = panels[[1]]){
+  grid <- plot_grid(plotlist = lapply(panels, function(p) p + theme(legend.position = "none")),
+                    align = align, axis = axis, ncol = ncol)
+  plot_grid(grid, plotLegend(legendPlot), ncol = 1, rel_heights = c(1, 0.1))
+}
 
 # the treatment tick every experiment switches its intervention on at
 treatTick <- 50
@@ -74,24 +88,27 @@ loadExperiments <- function(dataRoot, exps){
 
 #### PERMUTATION TESTS ####
 
+formatPlotP <- function(p){
+  ifelse(p < 0.001, "< 0.001", paste0("= ", sprintf("%.3f", p)))
+}
+
 # p-values of an observed statistic against its permutation null
 perm_pvals <- function(obsVal, nullVals){
   B <- length(nullVals)
   extremeCnt <- sum(abs(nullVals) >= abs(obsVal))
   pApprox <- extremeCnt / B
-  if (pApprox == 0){
-    floorTxt <- paste0("< ", signif(1 / B, 3))
-  } else {
-    floorTxt <- paste0("= ", sprintf("%.3f", pApprox))
-  }
-  # rank of the observed value among null and observed, ties placed after the null
-  rankFrac <- (sum(nullVals <= obsVal) + 1) / (B + 1)
+  # Include the observed statistic and count ties as at least as extreme.
+  # Keep p_approx as a diagnostic; report the valid Monte Carlo test p-value.
+  pPlus1 <- (extremeCnt + 1) / (B + 1)
+  reportTxt <- formatPlotP(pPlus1)
   return(list(
     B = B,
-    p_rank = min(rankFrac, 1 - rankFrac),
+    n_extreme = extremeCnt,
+    # Retain the legacy column as the tie-inclusive absolute-statistic rank.
+    p_rank = pPlus1,
     p_approx = pApprox,
-    p_plus1 = (extremeCnt + 1) / (B + 1),
-    p_floor = floorTxt
+    p_plus1 = pPlus1,
+    p_floor = reportTxt
   ))
 }
 
@@ -107,8 +124,39 @@ effectRow <- function(label, obsVal, nullVals){
     p_approx = pTmp$p_approx,
     p_plus1 = pTmp$p_plus1,
     p_report = pTmp$p_floor,
-    n_permutations = pTmp$B
+    n_permutations = pTmp$B,
+    n_extreme = pTmp$n_extreme
   )
+}
+
+writePValueReport <- function(effectTable, outputDir, printReport = TRUE){
+  # Older artifacts store p_plus1 but not the exceedance count.
+  count <- if ("n_extreme" %in% names(effectTable)) effectTable$n_extreme else
+    round(effectTable$p_plus1 * (effectTable$n_permutations + 1) - 1)
+  stopifnot(all(count >= 0 & count <= effectTable$n_permutations),
+            all(abs(effectTable$p_plus1 - (count + 1) / (effectTable$n_permutations + 1)) < 1e-14))
+  labels <- sub("^Privacy - ", "Agent curve - ", effectTable$label)
+  labels <- sub("^Time - ", "Time curve - ", labels)
+  labels <- sub("^low privacy - ", "Run mean - Uniform Privacy Preferences - ", labels)
+  labels <- sub("^high privacy - ", "Run mean - More Privacy-Conscious Population - ", labels)
+  labels <- gsub("lower privacy", populationLabs[["Low"]], labels, fixed = TRUE)
+  labels <- gsub("higher privacy", populationLabs[["High"]], labels, fixed = TRUE)
+  report <- data.frame(
+    test = labels,
+    n_extreme = count,
+    n_permutations = effectTable$n_permutations,
+    exact_fraction = paste0(count + 1, "/", effectTable$n_permutations + 1),
+    p_value = sprintf("%.17g", effectTable$p_plus1),
+    plot_label = paste("p", formatPlotP(effectTable$p_plus1))
+  )
+  lines <- c("Corrected permutation p-values (unadjusted)",
+             "p = (n_extreme + 1) / (n_permutations + 1). Fractions are exact for the sampled test; decimals show 17 significant digits of the stored R value.",
+             paste(names(report), collapse = "\t"),
+             apply(report, 1, paste, collapse = "\t"))
+  writeLines(lines, file.path(outputDir, "p_value_report.txt"))
+  write.csv(report, file.path(outputDir, "p_value_report.csv"), row.names = FALSE)
+  if (printReport) cat(paste(lines, collapse = "\n"), "\n", sep = "")
+  invisible(report)
 }
 
 # difference in mean run-level Google share, treated minus untreated, with one

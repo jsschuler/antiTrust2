@@ -161,6 +161,17 @@ permutation tests throughout:
   `privacyVal`. Figures `vpnTimeByPrivacy.png`, `DeletionTimeByPrivacy.png`,
   `SharingTimeByPrivacy.png`.
 
+Reported p-values use `(b + 1) / (B + 1)`, where `b` is the number of
+permutations at least as extreme as the observed absolute statistic and `B`
+is the permutation count. Diagram labels show three decimal places, with
+`p < 0.001` for smaller values. The analysis prints a detailed report and writes
+`p_value_report.txt` and `p_value_report.csv` to `dataRoot` and its artifact
+snapshot, including exceedance counts, exact fractions, and decimals at 17
+significant digits. These fractions are the exact sampled-test p-values;
+they do not enumerate the full permutation distribution. The summary
+keeps `p_approx = b / B` for diagnostics; `p_plus1` and the legacy `p_rank`
+column contain the corrected value. These are unadjusted p-values.
+
 Results go to `effect_size_summary.csv` in `dataRoot` (effect sizes,
 null-distribution quantiles and p-values), plus a timestamped
 `analysis_artifacts/` folder of plot-ready data and ggplot objects.

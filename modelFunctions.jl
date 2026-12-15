@@ -75,7 +75,8 @@ end
 
 function allSearches(tick)
     global agtCnt
-    # have each agent search 50 times
+    # Archival behavior: each agent searches 50 times per tick. The configured
+    # searchQty distribution is unused; preserve this logic for historical runs.
     #searchCnt=rand(searchQty,agtCnt)
     searchCnt=repeat([50],agtCnt)
     # randomize agent ordering
