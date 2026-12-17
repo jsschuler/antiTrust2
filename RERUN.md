@@ -52,8 +52,10 @@ in `$CODE_ROOT/<experiment>-<shard>`.
 No model or container code changes:
 
 - **Shards are independent replications.** Each container runs `dataGen2.jl`
-  for itself and draws its own seeds. The design per shard is the same as
-  before: 5 population seeds × 50 reps × privacy levels 0.5 and 1.0.
+  for itself and draws its own seeds. Each shard has 50 populations × 5 reps ×
+  privacy levels 0.5 and 1.0, so each experiment has 150 populations. This
+  differs from the previous design of 5 × 50; see "Populations and reps"
+  below.
 - **Run keys stay unique across shards.** Each key starts with the
   millisecond timestamp of its own `dataGen2.jl` call. The analysis checks
   this in step 4.
@@ -157,17 +159,23 @@ For sharing at privacyVal 0.5, also report the distribution of run-level
 effects, or the share of runs that tip. A few runs tip the whole network, so the
 mean alone describes those results poorly.
 
-## Open question: population seeds vs reps
+## Populations and reps (decided: 50 × 5)
 
-Each shard draws 5 population seeds (`sweeps` in `dataGen2.jl`) with 50 reps
-each, so each experiment has 15 populations in total.
+`dataGen2.jl` now uses `sweeps=50, reps=5`. Each shard has 50 populations
+(agents and network, set by `seed1`), each run 5 times per privacy level
+(`seed2`). The previous design was 5 populations × 50 reps.
 
+- **Why:** runs that share a population can be correlated, and the
+  permutation tests treat runs as independent. More populations with fewer
+  reps keeps runs close to independent. With 5 reps per population, the
+  rerun can still separate population variance from path variance.
 - **In the old runs, the population did not matter.** The between-population
-  share of variance was 0.00–0.01 in every cell.
-- **That is untested for the fixed model.** Imitation may make network
-  position matter. If it does, each experiment's effect depends on a small
-  number of population draws, and the permutation tests, which treat runs as
-  independent, overstate significance.
-- **Proposed:** `sweeps=50, reps=5` keeps 500 runs per shard at no extra cost.
-  The methods text would then describe 50 populations × 5 reps per shard.
-  Not yet decided.
+  share of variance was 0.00–0.01 in every cell. The fixed model's imitation
+  may change that, and this design is robust either way.
+- **Seeds are drawn without replacement** from 1 to 10⁹. No two populations
+  in a shard share a `seed1`, and no two runs share a `seed2`. With the old
+  1 to 10,000 range and replacement, 50 `seed1` draws would collide about 12%
+  of the time.
+- **Paper:** the methods text should describe 50 populations × 5 reps per
+  shard, with 3 shards per experiment (150 populations and 1,500 runs per
+  experiment).

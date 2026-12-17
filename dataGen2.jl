@@ -24,11 +24,17 @@ experiment=experimentFromEnv()
 
 # now Step 1: Generate the control structure
 
-sweeps=5
-reps=50
+# 50 populations (seed1) x 5 reps (seed2) x 2 privacy levels = 500 runs per shard.
+# Many populations with few reps each keeps runs close to independent if the
+# population draw (agents and network) affects the outcome.
+sweeps=50
+reps=5
 
-# generate a seed 
-seed1Vec=sort(repeat(rand(DiscreteUniform(1,10000),sweeps),2*reps))
+# Seeds are drawn without replacement from a wide range, so no two populations
+# in a shard share a seed1 and no two runs share a seed2 (with 10000 values and
+# replacement, 50 seed1 draws collide about 12% of the time).
+seedRange=1:1_000_000_000
+seed1Vec=sort(repeat(sample(seedRange,sweeps,replace=false),2*reps))
 seed2Vec=rand(DiscreteUniform(1,10000),2*sweeps*reps)
 
 # how many agents care a lot about privacy?
@@ -86,7 +92,7 @@ tickFrame=DataFrame(duckTick=[ticks.duckTick], vpnTick=[ticks.vpnTick],
                      deletionTick=[ticks.deletionTick], sharingTick=[ticks.sharingTick])
 
 ctrlFrame=crossjoin(ctrlFrame,tickFrame)
-ctrlFrame.seed2=rand(DiscreteUniform(1,10000),size(ctrlFrame)[1])
+ctrlFrame.seed2=sample(seedRange,size(ctrlFrame)[1],replace=false)
 ctrlFrame.key=ctrlFrame.key.*string.(1:size(ctrlFrame)[1])
 ctrlFrame[!,"initialized"]=repeat([false],size(ctrlFrame)[1])
 
