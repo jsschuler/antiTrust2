@@ -8,7 +8,9 @@ using JLD2
         data_dir = joinpath(temp_dir, "results with spaces")
         control_file = joinpath(temp_dir, "state", "custom.jld2")
         work_dir = mkdir(joinpath(temp_dir, "unrelated-working-directory"))
-        withenv("ANTITRUST_DATA_DIR" => data_dir, "ANTITRUST_CONTROL_FILE" => control_file) do
+        # dataGen2.jl requires a scenario; any valid one exercises the paths.
+        withenv("ANTITRUST_DATA_DIR" => data_dir, "ANTITRUST_CONTROL_FILE" => control_file,
+                "ANTITRUST_EXPERIMENT" => "baseline") do
             cd(work_dir) do
                 # Generate actual control files from an unrelated launch directory.
                 redirect_stdout(devnull) do
