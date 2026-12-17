@@ -17,7 +17,7 @@ script_arg <- grep("^--file=", commandArgs(), value = TRUE)
 codeDir <- if (length(script_arg) == 1) dirname(normalizePath(sub("^--file=", "", script_arg))) else getwd()
 source(file.path(codeDir, "analysisFunctions.R"))
 
-dataRoot <- "~/ResearchCode/antitrust2-data"
+dataRoot <- "~/ResearchCode/antitrust2-data-v2"
 imageDir <- "~/ResearchCode/antiTrustImages"
 dir.create(imageDir, recursive = TRUE, showWarnings = FALSE)
 
@@ -32,7 +32,9 @@ interventions <- list(
 )
 privLabs <- c(Low = "Lower", High = "Higher")
 
-dat <- loadExperiments(dataRoot, c("baseline", "vpn", "deletion", "sharing"))
+# each experiment ran as two independent shards: <experiment>-1 and <experiment>-2
+dat <- loadExperiments(dataRoot, paste0(rep(c("baseline", "vpn", "deletion", "sharing"), each = 2), "-", 1:2))
+stopifnot(!anyDuplicated(dat$control$key))
 control <- dat$control
 
 #### RUN LEVEL ####

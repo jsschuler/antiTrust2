@@ -1,13 +1,18 @@
 #!/bin/bash
 
 ## Runs the antiTrust2 sweep experiments as a job array: each array task
-## gets its own exclusive node and runs exactly one experiment end-to-end
+## gets its own exclusive node and runs one shard of one experiment end-to-end
 ## (control-file generation plus every sweep batch) through
 ## container/run_experiment.sh.
 ##
-## Submit all four experiments:          sbatch container/slurm/run_experiment.slurm
-## Submit just one, e.g. vpn (index 1):   sbatch --array=1 container/slurm/run_experiment.slurm
-## Array index -> experiment: 0=baseline 1=vpn 2=deletion 3=sharing
+## Each experiment runs as two independent shards of 500 runs (1,000 runs per
+## experiment); every shard has its own data and code directory.
+##
+## Submit all eight tasks:                 sbatch container/slurm/run_experiment.slurm
+## Submit some, e.g. both sharing shards:  sbatch --array=3,7 container/slurm/run_experiment.slurm
+## Array index -> experiment (index % 4) and shard (index / 4 + 1):
+##   0=baseline-1 1=vpn-1 2=deletion-1 3=sharing-1
+##   4=baseline-2 5=vpn-2 6=deletion-2 7=sharing-2
 
 ## Give your job a name to distinguish it from other jobs you run.
 #SBATCH --job-name=antitrust2
@@ -17,8 +22,8 @@
 ## Restricted: CDS_q, CS_q, STATS_q, HH_q, GA_q, ES_q, COS_q  (10 day limit)
 #SBATCH --partition=normal
 
-## One array task per experiment.
-#SBATCH --array=0-3
+## One array task per (experiment, shard).
+#SBATCH --array=0-7
 
 ## Separate output and error messages into 2 files per array task.
 ## NOTE: %u=userID, %x=jobName, %N=nodeID, %j=jobID, %A=arrayID, %a=arrayTaskID
@@ -49,12 +54,15 @@ set -euo pipefail
 ## REPO_DIR must be on storage the compute node can see (e.g. /scratch, not
 ## a networked $HOME): it's where run_experiment.sh and the built .sif live.
 REPO_DIR=/scratch/jschule4/antiTrust2
-DATA_ROOT=/scratch/jschule4/antitrust2-data
-CODE_ROOT=/scratch/jschule4/antitrust2-code
+## Use new directories for a new run: a data directory whose control file is
+## already complete makes run_experiment.sh finish without running anything.
+DATA_ROOT=/scratch/jschule4/antitrust2-data-v2
+CODE_ROOT=/scratch/jschule4/antitrust2-code-v2
 ## -----------------------------------------
 
 experiments=(baseline vpn deletion sharing)
-experiment="${experiments[$SLURM_ARRAY_TASK_ID]}"
+experiment="${experiments[$((SLURM_ARRAY_TASK_ID % 4))]}"
+shard=$((SLURM_ARRAY_TASK_ID / 4 + 1))
 
 ## Leave one core for run_experiment.sh's own batch-relaunch loop; this
 ## tracks whatever SLURM actually handed the node, so it still works if a
@@ -63,6 +71,6 @@ export ANTITRUST_SWEEP_WORKERS=$((SLURM_CPUS_ON_NODE - 1))
 
 "$REPO_DIR"/container/run_experiment.sh \
     "$experiment" \
-    "$DATA_ROOT/$experiment" \
-    "$CODE_ROOT/$experiment" \
+    "$DATA_ROOT/$experiment-$shard" \
+    "$CODE_ROOT/$experiment-$shard" \
     "$REPO_DIR/container/antiTrust.sif"

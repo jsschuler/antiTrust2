@@ -48,8 +48,9 @@ uses the data directory without loading the control file or
 # R analysis
 
 `dataAnalysisPVal.R` reads all four experiments from `dataRoot`
-(`~/ResearchCode/antitrust2-data`, expecting `<experiment>/data/` under it as
-`run_experiment.sh` writes them) and saves plots to `imageDir`
+(`~/ResearchCode/antitrust2-data-v2`, expecting `<experiment>-<shard>/data/`
+under it for shards 1 and 2, as the Slurm array writes them; it stops if a
+run key appears twice) and saves plots to `imageDir`
 (`~/ResearchCode/antiTrustImages`); both are set near the top of the script.
 Shared functions live in `analysisFunctions.R`, tested by `test/*.R`:
 
@@ -120,13 +121,23 @@ if you need to customize them.
 ## Slurm
 
 `container/slurm/run_experiment.slurm` submits the four experiments as a job
-array, one array task per experiment, each getting its own exclusive node
-(`0=baseline 1=vpn 2=deletion 3=sharing`):
+array of eight tasks. Each experiment runs as two independent shards of 500
+runs, and each task gets its own exclusive node. The experiment is
+`index % 4` and the shard `index / 4 + 1`
+(`0=baseline-1 1=vpn-1 2=deletion-1 3=sharing-1 4=baseline-2 5=vpn-2
+6=deletion-2 7=sharing-2`). Each shard writes to `$DATA_ROOT/<experiment>-<shard>`
+and has its own code copy in `$CODE_ROOT/<experiment>-<shard>`. Shards draw
+their seeds independently, and run keys start with each shard's own
+generation timestamp. See `RERUN.md` for the full rerun procedure.
 
 ```sh
-sbatch container/slurm/run_experiment.slurm        # all four
-sbatch --array=1 container/slurm/run_experiment.slurm   # just vpn
+sbatch container/slurm/run_experiment.slurm              # all eight tasks
+sbatch --array=3,7 container/slurm/run_experiment.slurm  # both sharing shards
 ```
+
+Point `DATA_ROOT` and `CODE_ROOT` at new directories for a new run. A data
+directory whose control file is already complete makes the task finish at
+once without running anything.
 
 It `module load apptainer`s, then calls `run_experiment.sh` with
 `ANTITRUST_SWEEP_WORKERS` set from `$SLURM_CPUS_ON_NODE - 1` (so it adapts if

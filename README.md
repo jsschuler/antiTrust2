@@ -82,12 +82,13 @@ experiments share one machine. Interrupting and rerunning the same command
 resumes where it stopped.
 
 On a Slurm cluster, edit the paths and email near the top of
-`container/slurm/run_experiment.slurm`, then submit all four experiments as
-a job array:
+`container/slurm/run_experiment.slurm`, then submit the job array. It runs
+each experiment as two independent shards of 500 runs, one node per shard
+(8 tasks, 1,000 runs per experiment); see `RERUN.md`:
 
 ```sh
-sbatch container/slurm/run_experiment.slurm            # all four
-sbatch --array=1 container/slurm/run_experiment.slurm  # just vpn
+sbatch container/slurm/run_experiment.slurm              # all eight tasks
+sbatch --array=3,7 container/slurm/run_experiment.slurm  # both sharing shards
 ```
 
 ### With a local Julia install
@@ -133,12 +134,13 @@ The analysis needs R 4.x with ggplot2, dplyr, tidyr, cowplot and data.table:
 install.packages(c("ggplot2", "dplyr", "tidyr", "cowplot", "data.table"))
 ```
 
-It expects the four experiments side by side, as `run_experiment.sh` lays
-them out:
+It expects the eight experiment shards side by side, as the Slurm array
+lays them out:
 
 ```
-antitrust2-data/
-  baseline/data/   vpn/data/   deletion/data/   sharing/data/
+antitrust2-data-v2/
+  baseline-1/data/  baseline-2/data/  vpn-1/data/       vpn-2/data/
+  deletion-1/data/  deletion-2/data/  sharing-1/data/   sharing-2/data/
 ```
 
 Set `dataRoot` (that folder) and `imageDir` (where figures go) near the top
