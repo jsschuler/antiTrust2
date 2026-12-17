@@ -226,11 +226,10 @@ function actQuoteFunc(law,engine,idx)
                     global tick 
                     vecOut=DataFrame(KeyCol=key,TickCol=tick,agtCol=agt.agtNum,act=typeof(action.law),eng=typeof(action.engine))
                     CSV.write(currCSV, vecOut,header = false,append=true)
-                    end
-                    #println(typeof(agt.currEngine))
-                    #println(typeof(agt.prevEngine))
                     # now add this to the agent's history of actions
+                    # (only when the switch happened, as for the other actions)
                     actionHistory[agt][action]=tick
+                end
             end
             # In the after act, the agent makes the change permanent if it prefers it
             function afterAct(agt::agent,result::Bool,action::$actNm)

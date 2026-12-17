@@ -34,7 +34,9 @@ function takeAction(agt::agent)
             else
                 cutOffTick=0
             end
-            if isnothing(scheduleActDict[vAgt]) & tick > cutOffTick
+            # `&&`, not `&`: `&` binds tighter than `>`, which compared only the
+            # low bit of `tick` and made the memory cutoff permanent.
+            if isnothing(scheduleActDict[vAgt]) && tick > cutOffTick
                 scheduleActDict[vAgt]=currAct
             end
         end
