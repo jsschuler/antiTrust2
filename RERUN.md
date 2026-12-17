@@ -1,6 +1,7 @@
-# Rerun with the neighbour-scheduling fix: 8 containers, 2× runs
+# Rerun with the neighbour-scheduling fix: 12 containers, 3× runs
 
-**Status:** the step 1 edits are made (branch `fix-neighbor-scheduling`). Steps 2 to 4 are still to do.
+**Status:** the step 1 code changes are made (branch `fix-neighbor-scheduling`).
+Steps 2 to 4 are still to do.
 
 ## Why
 
@@ -11,44 +12,48 @@ result, actions spread to neighbours only on odd ticks and went at most one
 step. Each agent could also receive a given action from a neighbour only once
 per run. All four experiments must be rerun.
 
-A 5-seed paired pilot (17 Dec 2026) found two things with the fix:
+A 5-seed paired pilot (17 Dec 2026) found the following with the fix:
 
 - VPN and deletion keep their sign.
 - Sharing becomes path-dependent. Run-level effects range from −49 to +11
   Google-share points.
+- At privacyVal 0.5, the spread across runs grows sharply. The SD rose from 2–3
+  points to about 12 (baseline), 20 (VPN) and 31 (sharing). At 1.0 it barely
+  changed.
 
-Twice as many runs per experiment gives the sharing estimates enough power.
+Three times as many runs per experiment tightens every comparison. That
+includes the baseline, which every effect is measured against.
 
 ## Design
 
 | | Previous run | This run |
 |---|---|---|
-| Containers | 4 (one per experiment) | 8 (two shards per experiment) |
+| Containers | 4 (one per experiment) | 12 (three shards per experiment) |
 | Runs per container | 500 | 500 (unchanged) |
-| Runs per experiment | 500 | 1,000 |
-| Runs in total | 2,000 | 4,000 |
-| Data | 3.7 GB per experiment, 15 GB in total | about 7.4 GB per experiment, 30 GB in total |
+| Runs per experiment | 500 (250 per privacy level) | 1,500 (750 per privacy level) |
+| Runs in total | 2,000 | 6,000 |
+| Data | 3.7 GB per experiment, 15 GB in total | about 11 GB per experiment, 45 GB in total |
+| Nodes | 4 | 12 (64-core, exclusive) |
 
 Each container is one *(experiment, shard)* pair. It runs the existing
 `container/run_experiment.sh` unchanged, with its own data and code
-directories:
+directories. The experiment is `index % 4` and the shard is `index / 4 + 1`:
 
-| Slurm array index | Experiment | Shard | Data directory |
-|---|---|---|---|
-| 0 | baseline | 1 | `$DATA_ROOT/baseline-1` |
-| 1 | vpn | 1 | `$DATA_ROOT/vpn-1` |
-| 2 | deletion | 1 | `$DATA_ROOT/deletion-1` |
-| 3 | sharing | 1 | `$DATA_ROOT/sharing-1` |
-| 4 | baseline | 2 | `$DATA_ROOT/baseline-2` |
-| 5 | vpn | 2 | `$DATA_ROOT/vpn-2` |
-| 6 | deletion | 2 | `$DATA_ROOT/deletion-2` |
-| 7 | sharing | 2 | `$DATA_ROOT/sharing-2` |
+| Slurm array index | Shard 1 | Slurm array index | Shard 2 | Slurm array index | Shard 3 |
+|---|---|---|---|---|---|
+| 0 | `baseline-1` | 4 | `baseline-2` | 8 | `baseline-3` |
+| 1 | `vpn-1` | 5 | `vpn-2` | 9 | `vpn-3` |
+| 2 | `deletion-1` | 6 | `deletion-2` | 10 | `deletion-3` |
+| 3 | `sharing-1` | 7 | `sharing-2` | 11 | `sharing-3` |
+
+Each shard writes to `$DATA_ROOT/<experiment>-<shard>` and has its own code copy
+in `$CODE_ROOT/<experiment>-<shard>`.
 
 No model or container code changes:
 
 - **Shards are independent replications.** Each container runs `dataGen2.jl`
-  for itself and draws its own seeds. The design is the same as before:
-  5 population seeds × 50 reps × privacy levels 0.5 and 1.0.
+  for itself and draws its own seeds. The design per shard is the same as
+  before: 5 population seeds × 50 reps × privacy levels 0.5 and 1.0.
 - **Run keys stay unique across shards.** Each key starts with the
   millisecond timestamp of its own `dataGen2.jl` call. The analysis checks
   this in step 4.
@@ -58,61 +63,25 @@ No model or container code changes:
 
 ## 1. Code changes before launch (done)
 
-### `container/slurm/run_experiment.slurm`
-
-Change the array to 8 tasks and give each task a shard:
-
-```diff
--## Array index -> experiment: 0=baseline 1=vpn 2=deletion 3=sharing
-+## Array index -> experiment (index % 4) and shard (index / 4 + 1):
-+##   0-3 = baseline vpn deletion sharing, shard 1; 4-7 = the same, shard 2
- ...
--#SBATCH --array=0-3
-+#SBATCH --array=0-7
- ...
--DATA_ROOT=/scratch/jschule4/antitrust2-data
--CODE_ROOT=/scratch/jschule4/antitrust2-code
-+DATA_ROOT=/scratch/jschule4/antitrust2-data-v2   # NEW directory: see "Do not reuse" below
-+CODE_ROOT=/scratch/jschule4/antitrust2-code-v2
- ...
- experiments=(baseline vpn deletion sharing)
--experiment="${experiments[$SLURM_ARRAY_TASK_ID]}"
-+experiment="${experiments[$((SLURM_ARRAY_TASK_ID % 4))]}"
-+shard=$((SLURM_ARRAY_TASK_ID / 4 + 1))
- ...
- "$REPO_DIR"/container/run_experiment.sh \
-     "$experiment" \
--    "$DATA_ROOT/$experiment" \
--    "$CODE_ROOT/$experiment" \
-+    "$DATA_ROOT/$experiment-$shard" \
-+    "$CODE_ROOT/$experiment-$shard" \
-     "$REPO_DIR/container/antiTrust.sif"
-```
-
-Each task gets its own code directory, so the 8 Julia compile caches never
-collide (see "Apptainer" in `RUNNING.md`).
-
-### `dataAnalysisPVal.R`
-
-Point the analysis at the new data root, load both shards, and fail if keys
-repeat:
-
-```diff
--dataRoot <- "~/ResearchCode/antitrust2-data"
-+dataRoot <- "~/ResearchCode/antitrust2-data-v2"
- ...
--dat <- loadExperiments(dataRoot, c("baseline", "vpn", "deletion", "sharing"))
-+dat <- loadExperiments(dataRoot, paste0(rep(c("baseline", "vpn", "deletion", "sharing"), each = 2), "-", 1:2))
-+stopifnot(!anyDuplicated(dat$control$key))
-```
-
-`loadExperiments` assigns each run's experiment from the intervention ticks in
-`ctrl.csv`, not from the directory name. Loading the shard directories needs
-no other change.
-
-### `README.md` and `RUNNING.md`
-
-Update the Slurm sections to describe the 8-task array.
+- **`container/slurm/run_experiment.slurm`**
+  - The array is `0-11`.
+  - `experiment="${experiments[$((SLURM_ARRAY_TASK_ID % 4))]}"` and
+    `shard=$((SLURM_ARRAY_TASK_ID / 4 + 1))`.
+  - Data and code go to `$DATA_ROOT/$experiment-$shard` and
+    `$CODE_ROOT/$experiment-$shard`.
+  - The roots are new `-v2` directories.
+  - Each task gets its own code directory, so the 12 Julia compile caches
+    never collide (see "Apptainer" in `RUNNING.md`).
+- **`dataAnalysisPVal.R`**
+  - `dataRoot` is `~/ResearchCode/antitrust2-data-v2`.
+  - It loads `baseline-1 … sharing-3` with
+    `paste0(rep(<experiments>, each = 3), "-", 1:3)`.
+  - It stops if a run key appears twice.
+  - `loadExperiments` assigns each run's experiment from the intervention
+    ticks in `ctrl.csv`, not from the directory name, so nothing else
+    changes.
+- **`README.md`, `RUNNING.md`**: the Slurm and analysis sections describe
+  the 12-task array.
 
 ## 2. Build the image (on the build machine)
 
@@ -124,15 +93,17 @@ checked out on the cluster**, not on the image.
 apptainer build antiTrust.sif container/antiTrust.def   # or: singularity build ...
 ```
 
-Copy `antiTrust.sif` to `$REPO_DIR/container/antiTrust.sif` on the cluster.
+Copy `antiTrust.sif` to `$REPO_DIR/container/antiTrust.sif` on the cluster. All
+12 tasks share this one image.
 
 ## 3. Launch (on the cluster)
 
 ```sh
 cd $REPO_DIR
 git fetch && git checkout fix-neighbor-scheduling   # or main, once merged
-git log --oneline -1          # must be 49ab596 or a later commit containing it
+git log --oneline -1          # must contain commit 49ab596
 grep -n '&& tick > cutOffTick' modelFunctions.jl   # must match
+grep -n 'array=0-11' container/slurm/run_experiment.slurm   # must match
 
 # Optional smoke test of the fix inside the image (a few seconds):
 apptainer exec --bind "$PWD:/model" container/antiTrust.sif \
@@ -140,9 +111,13 @@ apptainer exec --bind "$PWD:/model" container/antiTrust.sif \
 
 mkdir -p /scratch/jschule4/antitrust2-data-v2
 git rev-parse HEAD > /scratch/jschule4/antitrust2-data-v2/MODEL_COMMIT
-sbatch container/slurm/run_experiment.slurm      # all 8 tasks
-# sbatch --array=3,7 container/slurm/run_experiment.slurm   # e.g. sharing only
+sbatch container/slurm/run_experiment.slurm      # all 12 tasks
+# sbatch --array=3,7,11 container/slurm/run_experiment.slurm   # e.g. sharing only
 ```
+
+If the partition limits how many nodes one user can hold at once, Slurm queues
+the remaining tasks. To cap it yourself, use `--array=0-11%6` (at most 6
+running at a time).
 
 **Do not reuse** the old data directories or the old `CODE_ROOT`. If an old
 data directory already holds a control file, `run_experiment.sh` resumes from
@@ -154,12 +129,15 @@ It resumes from its control file.
 
 ## 4. Collect and analyse
 
-Copy the 8 directories into `~/ResearchCode/antitrust2-data-v2/`:
+Copy the 12 directories into `~/ResearchCode/antitrust2-data-v2/`:
 
 ```
 antitrust2-data-v2/
   MODEL_COMMIT
-  baseline-1/  baseline-2/  vpn-1/  vpn-2/  deletion-1/  deletion-2/  sharing-1/  sharing-2/
+  baseline-1/  baseline-2/  baseline-3/
+  vpn-1/       vpn-2/       vpn-3/
+  deletion-1/  deletion-2/  deletion-3/
+  sharing-1/   sharing-2/   sharing-3/
     (each with data/ and state/)
 ```
 
@@ -170,16 +148,26 @@ cd ~/ResearchCode/antitrust2-data-v2
 for d in */; do printf "%s %s\n" "$d" "$(ls $d/data | grep -c '^output')"; done   # expect 500 each
 ```
 
-Then run `Rscript dataAnalysisPVal.R`. Keep the old `antitrust2-data` for the
+Before running, point `imageDir` in `dataAnalysisPVal.R` at a new folder if
+the current figures in `~/ResearchCode/antiTrustImages` should be kept. Then
+run `Rscript dataAnalysisPVal.R`. Keep the old `antitrust2-data` for the
 old-vs-fixed comparison and for the referee reply.
 
-## Open questions
+For sharing at privacyVal 0.5, also report the distribution of run-level
+effects, or the share of runs that tip. A few runs tip the whole network, so the
+mean alone describes those results poorly.
 
-- **More sharing runs?** Sharing showed the most spread across runs. A third
-  sharing shard (array index 8, `sharing-3`) would add 500 runs at the cost
-  of one more node. It would need its own index mapping in the Slurm
-  script.
-- **Population seeds per shard.** Each shard draws only 5 population seeds,
-  so each experiment has 10 in total. If between-population variation
-  dominates the sharing results, raising `sweeps` in `dataGen2.jl` would
-  help more than more reps.
+## Open question: population seeds vs reps
+
+Each shard draws 5 population seeds (`sweeps` in `dataGen2.jl`) with 50 reps
+each, so each experiment has 15 populations in total.
+
+- **In the old runs, the population did not matter.** The between-population
+  share of variance was 0.00–0.01 in every cell.
+- **That is untested for the fixed model.** Imitation may make network
+  position matter. If it does, each experiment's effect depends on a small
+  number of population draws, and the permutation tests, which treat runs as
+  independent, overstate significance.
+- **Proposed:** `sweeps=50, reps=5` keeps 500 runs per shard at no extra cost.
+  The methods text would then describe 50 populations × 5 reps per shard.
+  Not yet decided.

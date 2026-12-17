@@ -5,14 +5,15 @@
 ## (control-file generation plus every sweep batch) through
 ## container/run_experiment.sh.
 ##
-## Each experiment runs as two independent shards of 500 runs (1,000 runs per
-## experiment); every shard has its own data and code directory.
+## Each experiment runs as three independent shards of 500 runs (1,500 runs
+## per experiment); every shard has its own data and code directory.
 ##
-## Submit all eight tasks:                 sbatch container/slurm/run_experiment.slurm
-## Submit some, e.g. both sharing shards:  sbatch --array=3,7 container/slurm/run_experiment.slurm
+## Submit all twelve tasks:               sbatch container/slurm/run_experiment.slurm
+## Submit some, e.g. all sharing shards:  sbatch --array=3,7,11 container/slurm/run_experiment.slurm
 ## Array index -> experiment (index % 4) and shard (index / 4 + 1):
 ##   0=baseline-1 1=vpn-1 2=deletion-1 3=sharing-1
 ##   4=baseline-2 5=vpn-2 6=deletion-2 7=sharing-2
+##   8=baseline-3 9=vpn-3 10=deletion-3 11=sharing-3
 
 ## Give your job a name to distinguish it from other jobs you run.
 #SBATCH --job-name=antitrust2
@@ -23,7 +24,7 @@
 #SBATCH --partition=normal
 
 ## One array task per (experiment, shard).
-#SBATCH --array=0-7
+#SBATCH --array=0-11
 
 ## Separate output and error messages into 2 files per array task.
 ## NOTE: %u=userID, %x=jobName, %N=nodeID, %j=jobID, %A=arrayID, %a=arrayTaskID

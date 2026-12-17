@@ -32,8 +32,8 @@ interventions <- list(
 )
 privLabs <- c(Low = "Lower", High = "Higher")
 
-# each experiment ran as two independent shards: <experiment>-1 and <experiment>-2
-dat <- loadExperiments(dataRoot, paste0(rep(c("baseline", "vpn", "deletion", "sharing"), each = 2), "-", 1:2))
+# each experiment ran as three independent shards: <experiment>-1 to <experiment>-3
+dat <- loadExperiments(dataRoot, paste0(rep(c("baseline", "vpn", "deletion", "sharing"), each = 3), "-", 1:3))
 stopifnot(!anyDuplicated(dat$control$key))
 control <- dat$control
 

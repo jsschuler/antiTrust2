@@ -83,12 +83,12 @@ resumes where it stopped.
 
 On a Slurm cluster, edit the paths and email near the top of
 `container/slurm/run_experiment.slurm`, then submit the job array. It runs
-each experiment as two independent shards of 500 runs, one node per shard
-(8 tasks, 1,000 runs per experiment); see `RERUN.md`:
+each experiment as three independent shards of 500 runs, one node per shard
+(12 tasks, 1,500 runs per experiment); see `RERUN.md`:
 
 ```sh
-sbatch container/slurm/run_experiment.slurm              # all eight tasks
-sbatch --array=3,7 container/slurm/run_experiment.slurm  # both sharing shards
+sbatch container/slurm/run_experiment.slurm                 # all twelve tasks
+sbatch --array=3,7,11 container/slurm/run_experiment.slurm  # all sharing shards
 ```
 
 ### With a local Julia install
@@ -134,13 +134,15 @@ The analysis needs R 4.x with ggplot2, dplyr, tidyr, cowplot and data.table:
 install.packages(c("ggplot2", "dplyr", "tidyr", "cowplot", "data.table"))
 ```
 
-It expects the eight experiment shards side by side, as the Slurm array
+It expects the twelve experiment shards side by side, as the Slurm array
 lays them out:
 
 ```
 antitrust2-data-v2/
-  baseline-1/data/  baseline-2/data/  vpn-1/data/       vpn-2/data/
-  deletion-1/data/  deletion-2/data/  sharing-1/data/   sharing-2/data/
+  baseline-1/data/  baseline-2/data/  baseline-3/data/
+  vpn-1/data/       vpn-2/data/       vpn-3/data/
+  deletion-1/data/  deletion-2/data/  deletion-3/data/
+  sharing-1/data/   sharing-2/data/   sharing-3/data/
 ```
 
 Set `dataRoot` (that folder) and `imageDir` (where figures go) near the top
