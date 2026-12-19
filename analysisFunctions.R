@@ -58,32 +58,53 @@ summarizeOutput <- function(outDat){
   )
 }
 
-# Read and stack the control file, agent file and summarized output of the given
-# experiments. Each experiment (baseline, vpn, deletion, sharing) is its own sweep
-# with ctrl.csv and the run CSVs in <dataRoot>/<experiment>/data. Output files are
-# summarized one at a time so the 100M-row agent-tick table is never in memory.
+# ctrl.csv is the launch manifest. Completion is tracked separately in JLD2,
+# so verify the actual records before including a run.
+readRun <- function(dir, run){
+  path <- function(prefix) file.path(dir, paste0(prefix, run$key, ".csv"))
+  agents <- fread(path("agents"), header = FALSE,
+                  col.names = c("key", "agent", "blissPoint", "selfExp", "unifExp"))
+  ids <- seq_len(run$agtCnt)
+  if (!identical(sort(agents$agent), ids) || !all(agents$key == run$key) ||
+      !all(is.finite(agents$blissPoint / agents$unifExp)))
+    stop("Invalid agent records for ", run$key)
+
+  out <- fread(path("output"), header = FALSE,
+               col.names = c("key", "tick", "agent", "currEngine", "duckTick",
+                             "vpnTick", "deletionTick", "sharingTick", "optOut"))
+  setorder(out, tick, agent)
+  if (!identical(out$tick, rep(seq_len(run$modRun), each = run$agtCnt)) ||
+      !identical(out$agent, rep(ids, run$modRun)) ||
+      !all(out$key == run$key & out$currEngine %in% c("google", "duckDuckGo") &
+           out$duckTick == run$duckTick & out$vpnTick == run$vpnTick &
+           out$deletionTick == run$deletionTick & out$sharingTick == run$sharingTick))
+    stop("Incomplete or inconsistent output for ", run$key)
+  c(list(agentDat = agents), summarizeOutput(out))
+}
+
+# Read only runs in the requested manifests, one output file at a time.
 loadExperiments <- function(dataRoot, exps){
+  # Avoid starting a thread pool for each of thousands of small files.
+  oldThreads <- setDTthreads(1)
+  on.exit(setDTthreads(oldThreads))
   dirs <- file.path(dataRoot, exps, "data")
-  control <- rbindlist(lapply(file.path(dirs, "ctrl.csv"), fread))
+  control <- rbindlist(setNames(lapply(file.path(dirs, "ctrl.csv"), fread), exps), idcol = "shard")
+  if (anyDuplicated(control$key)) stop("Duplicate run key in control files")
   control[, privacyVal := as.numeric(privacyVal)]
   control[, privalVal := factor(if_else(privacyVal == 1.0, "Low", "High"), levels = c("Low", "High"))]
   control[, category := 1 * (vpnTick == treatTick) + 2 * (deletionTick == treatTick) + 4 * (sharingTick == treatTick)]
 
-  agentFi <- list.files(dirs, pattern = "^agents.*\\.csv$", full.names = TRUE)
-  agentDat <- rbindlist(lapply(agentFi, fread, header = FALSE,
-                               col.names = c("key", "agent", "blissPoint", "selfExp", "unifExp")))
-
-  outFi <- list.files(dirs, pattern = "^output.*\\.csv$", full.names = TRUE)
-  outCols <- c("key", "tick", "agent", "currEngine", "duckTick", "vpnTick", "delTick", "shareTick", "optOut")
-  smryList <- lapply(outFi, function(fi) summarizeOutput(fread(fi, header = FALSE, col.names = outCols)))
-
-  list(
-    control = control,
-    agentDat = agentDat,
-    timePct = rbindlist(lapply(smryList, `[[`, "timePct")),
-    runPct = rbindlist(lapply(smryList, `[[`, "runPct")),
-    agentPct = rbindlist(lapply(smryList, `[[`, "agentPct"))
-  )
+  stack <- function(items){
+    parts <- c("agentDat", "timePct", "runPct", "agentPct")
+    setNames(lapply(parts, function(part) rbindlist(lapply(items, `[[`, part))), parts)
+  }
+  shards <- lapply(seq_along(exps), function(i){
+    message("Reading ", exps[i])
+    rows <- control[shard == exps[i]]
+    runs <- lapply(seq_len(nrow(rows)), function(j) readRun(dirs[i], rows[j]))
+    stack(runs)
+  })
+  c(list(control = control), stack(shards))
 }
 
 #### PERMUTATION TESTS ####
@@ -159,13 +180,60 @@ writePValueReport <- function(effectTable, outputDir, printReport = TRUE){
   invisible(report)
 }
 
-# difference in mean run-level Google share, treated minus untreated, with one
-# label permutation per run as the null
-runLevelTest <- function(googPct, treated, seed){
+# Within a privacy level, keep runs sharing seed1 together.
+# Retain run order so the same labels align with the time matrix or agent rows.
+groupShuffle <- function(treated, group){
+  groups <- unique(group)
+  index <- match(group, groups)
+  labels <- treated[match(groups, group)]
+  stopifnot(!anyNA(group), all(labels[index] == treated),
+            length(unique(tabulate(index))) == 1L)
+  function() sample(labels)[index]
+}
+
+# Difference in mean run-level Google share, treated minus untreated.
+runLevelTest <- function(googPct, treated, seed, group = seq_along(treated)){
+  shuffle <- groupShuffle(treated, group)
   meanGap <- function(lab) mean(googPct[lab]) - mean(googPct[!lab])
   set.seed(seed)
-  nullVals <- sapply(seq_along(treated), function(i) meanGap(sample(treated, length(treated), replace = FALSE)))
+  nullVals <- sapply(seq_along(treated), function(i) meanGap(shuffle()))
   list(obs = meanGap(treated), null = nullVals)
+}
+
+# The seed groups are independent across scenarios, so runs are unpaired.
+# Report the outcome distribution and Welch intervals on seed-group means.
+runSummary <- function(runs){
+  cells <- runs[, .(n_runs = .N, n_seed_groups = uniqueN(seed1),
+                    mean_pct = mean(googPct), sd_pct = sd(googPct),
+                    q05_pct = quantile(googPct, .05), median_pct = median(googPct),
+                    q95_pct = quantile(googPct, .95), below_50 = sum(googPct < 50)),
+                by = .(experiment, privacyVal)]
+  means <- runs[, .(share = mean(googPct)), by = .(experiment, privacyVal, seed1)]
+  intervals <- means[, {
+    baseline <- share[experiment == "baseline"]
+    rbindlist(lapply(setdiff(unique(experiment), "baseline"), function(name){
+      x <- share[experiment == name]
+      ci <- t.test(x, baseline)$conf.int
+      data.table(experiment = name, effect_pp = mean(x) - mean(baseline),
+                 ci95_low_pp = ci[1], ci95_high_pp = ci[2])
+    }))
+  }, by = privacyVal]
+  merge(cells, intervals, by = c("experiment", "privacyVal"), all.x = TRUE, sort = FALSE)
+}
+
+# The launch manifest alone cannot tell us whether the same agents were
+# initialized in repeated runs. Check the actual preference at each agent ID.
+checkPreferences <- function(agents, control){
+  prefs <- merge(agents[, .(key, agent, index = blissPoint / unifExp)],
+                 control[, .(key, seed1, privacyVal, experiment)], by = "key")
+  byAgent <- prefs[, .(varies = max(index) - min(index) > 1e-10),
+                   by = .(experiment, privacyVal, seed1, agent)]
+  audit <- byAgent[, .(agents = .N, changed = sum(varies)),
+                   by = .(experiment, privacyVal, seed1)]
+  if (any(audit$changed > 0))
+    message("Agent preferences differ across repeats in ", sum(audit$changed > 0),
+            " of ", nrow(audit), " seed1 and privacyVal groups.")
+  audit
 }
 
 #### AGENT-LEVEL MOVING WINDOWS ####
@@ -224,12 +292,17 @@ permuteWithin <- function(labels, strata){
 }
 
 # area between the treated and untreated moving-average curves, observed and
-# under permutation of the run labels within each privacy level
+# under permutation of seed-group labels within each privacy level
 agentLevelTest <- function(agt, obsSeed, permSeed, nPerm = 1000){
   agt <- agt[order(privDex)]
   bounds <- windowBounds(agt$privDex)
-  runs <- unique(agt[, .(key, treated, privacyVal)])
-  runIdx <- match(agt$key, runs$key)
+  # Each seed group has the same number of runs and agents within a level.
+  groups <- if ("seed1" %in% names(agt)) interaction(agt$seed1, agt$privacyVal) else agt$key
+  first <- !duplicated(groups)
+  groupIdx <- match(groups, groups[first])
+  labels <- agt$treated[first]
+  strata <- agt$privacyVal[first]
+  stopifnot(all(labels[groupIdx] == agt$treated))
   curveGap <- function(treatedAgt){
     abs(windowMeans(agt$googPct, treatedAgt, bounds) - windowMeans(agt$googPct, !treatedAgt, bounds))
   }
@@ -238,7 +311,7 @@ agentLevelTest <- function(agt, obsSeed, permSeed, nPerm = 1000){
   obsVal <- mcArea(curveGap(agt$treated))
   set.seed(permSeed)
   nullVals <- sapply(1:nPerm, function(i){
-    mcArea(curveGap(permuteWithin(runs$treated, runs$privacyVal)[runIdx]))
+    mcArea(curveGap(permuteWithin(labels, strata)[groupIdx]))
   })
   list(obs = obsVal, null = nullVals,
        untreated = windowSummary(agt$googPct, !agt$treated, bounds),
@@ -260,9 +333,11 @@ timeTest <- function(timeDat, seed, nPerm = 1000){
   wide <- dcast(timeDat, key + treated ~ tick, value.var = "googPct")
   googMat <- as.matrix(wide[, -(1:2)])
   treated <- wide$treated
+  group <- if ("seed1" %in% names(timeDat)) timeDat$seed1[match(wide$key, timeDat$key)] else wide$key
+  shuffle <- groupShuffle(treated, group)
   set.seed(seed)
   list(obs = medianGap(googMat, treated),
-       null = sapply(1:nPerm, function(i) medianGap(googMat, sample(treated))))
+       null = sapply(1:nPerm, function(i) medianGap(googMat, shuffle())))
 }
 
 timeSummary <- function(timeDat){

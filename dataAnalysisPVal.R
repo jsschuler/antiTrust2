@@ -1,7 +1,7 @@
 ################################################################################
 #             Final Analysis Code                                              #
 #             Anti-Trust Model                                                 #
-#             Nov 2026 Update                                                  #
+#             Dec 2026 Update                                                  #
 #             John S. Schuler                                                  #
 #             This version uses privacy index rather than bliss point          #
 ################################################################################
@@ -17,9 +17,11 @@ script_arg <- grep("^--file=", commandArgs(), value = TRUE)
 codeDir <- if (length(script_arg) == 1) dirname(normalizePath(sub("^--file=", "", script_arg))) else getwd()
 source(file.path(codeDir, "analysisFunctions.R"))
 
-dataRoot <- "~/ResearchCode/antitrust2-data-v2"
+dataRoot <- path.expand("~/ResearchCode/antitrust2-data-v2")
 imageDir <- "~/ResearchCode/antiTrustImages"
 dir.create(imageDir, recursive = TRUE, showWarnings = FALSE)
+pdf(NULL) # cowplot measures legends before ggsave opens the output device
+permutationResults <- list()
 
 # category codes from loadExperiments: 0 baseline, 1 VPN, 2 deletion, 4 sharing
 interventions <- list(
@@ -34,12 +36,21 @@ privLabs <- c(Low = "Lower", High = "Higher")
 
 # each experiment ran as three independent shards: <experiment>-1 to <experiment>-3
 dat <- loadExperiments(dataRoot, paste0(rep(c("baseline", "vpn", "deletion", "sharing"), each = 3), "-", 1:3))
-stopifnot(!anyDuplicated(dat$control$key))
 control <- dat$control
+scenarios <- c("0" = "baseline", "1" = "vpn", "2" = "deletion", "4" = "sharing")
+control[, experiment := scenarios[as.character(category)]]
+stopifnot(nrow(control) == 6000L, all(control$experiment == sub("-[1-3]$", "", control$shard)),
+          all(control$privacyVal %in% c(.5, 1)), all(control$duckTick == 30),
+          all(control$agtCnt == 100), all(control$modRun == 500),
+          uniqueN(control$seed1) == 600L, all(table(control$shard) == 500L),
+          all(table(control$seed1, control$privacyVal) == 5L))
 
 #### RUN LEVEL ####
 
 merge(control, dat$runPct, by = "key") -> controlSmry
+runSmry <- runSummary(controlSmry)
+print(runSmry)
+preferenceAudit <- checkPreferences(dat$agentDat, control)
 
 runEffects <- list()
 for (iv in interventions){
@@ -52,8 +63,9 @@ for (iv in interventions){
     # each seed producing the same permutations
     levDat <- pairDat[privalVal == lev]
     levDat <- levDat[base::order(levDat$key)]
-    test <- runLevelTest(levDat$googPct, levDat$category == "True", iv$runSeeds[[lev]])
+    test <- runLevelTest(levDat$googPct, levDat$category == "True", iv$runSeeds[[lev]], levDat$seed1)
     effectRow(paste0(tolower(lev), " privacy - ", iv$name), test$obs, test$null) -> row
+    permutationResults[[row$label]] <- test
     runEffects[[length(runEffects) + 1]] <- row
 
     ggplot(levDat) + geom_density(aes(x = googPct, linetype = category), alpha = .2) +
@@ -63,15 +75,15 @@ for (iv in interventions){
       plotTheme() -> densityPlot
     assign(paste0(if (lev == "Low") "lo" else "hi", iv$plotName), densityPlot)
   }
-  sharedLegendGrid(list(get(paste0("lo", iv$plotName)), get(paste0("hi", iv$plotName))),
+  densityGrid <- sharedLegendGrid(list(get(paste0("lo", iv$plotName)), get(paste0("hi", iv$plotName))),
                    align = "v", ncol = 1)
-  ggsave(file.path(imageDir, paste0(iv$file, "Dist.png")), width = 7, height = 7, bg = bgFill)
+  ggsave(file.path(imageDir, paste0(iv$file, "Dist.png")), plot = densityGrid, width = 7, height = 7, bg = bgFill)
 }
 
 #### AGENT LEVEL ####
 
 merge(dat$agentDat, dat$agentPct, by = c("key", "agent")) %>%
-  merge(control[, .(key, privacyVal, category)], by = "key") -> agtSmry
+  merge(control[, .(key, seed1, privacyVal, category)], by = "key") -> agtSmry
 agtSmry[, privDex := blissPoint / unifExp]
 
 agentPanel <- function(smry, title){
@@ -108,9 +120,11 @@ for (iv in interventions){
   basePanels <- list()
   for (lev in c("Low", "High")){
     privacy <- if (lev == "Low") 1.0 else 0.5
+    message("Agent curves for ", iv$name, ", privacyVal ", privacy)
     agt <- agtSmry[privacyVal == privacy & category %in% c(0, iv$cat)][, treated := category == iv$cat]
     test <- agentLevelTest(agt, iv$agentSeeds[1] + (lev == "High"), iv$agentSeeds[2] + (lev == "High"))
     effectRow(paste0("Privacy - ", iv$name, " (", tolower(privLabs[[lev]]), " privacy)"), test$obs, test$null) -> row
+    permutationResults[[row$label]] <- test
     agentEffects[[length(agentEffects) + 1]] <- row
 
     basePanels[[lev]] <- agentPanel(test$untreated, populationLabs[[lev]])
@@ -123,18 +137,18 @@ for (iv in interventions){
 
   # the untreated runs are the baseline, so any pair gives the baseline curves
   if (iv$cat == 1){
-    titledGrid("Hoogle Usage With Respect to Agent Privacy Preference",
+    baseGrid <- titledGrid("Hoogle Usage With Respect to Agent Privacy Preference",
                agentGrid(basePanels$Low, basePanels$High))
-    ggsave(file.path(imageDir, "base.png"), width = 12, height = 6, bg = bgFill)
+    ggsave(file.path(imageDir, "base.png"), plot = baseGrid, width = 12, height = 6, bg = bgFill)
   }
 
-  sharedLegendGrid(levelGrids, ncol = 1, align = "v", legendPlot = basePanels$Low)
-  ggsave(file.path(imageDir, paste0(iv$file, "Agent.png")), width = 12, height = 12, bg = bgFill)
+  panels <- sharedLegendGrid(levelGrids, ncol = 1, align = "v", legendPlot = basePanels$Low)
+  ggsave(file.path(imageDir, paste0(iv$file, "Agent.png")), plot = panels, width = 12, height = 12, bg = bgFill)
 }
 
 #### TIME TRENDS ####
 
-merge(dat$timePct, control[, .(key, privacyVal, category)], by = "key") -> timeDat
+merge(dat$timePct, control[, .(key, seed1, privacyVal, category)], by = "key") -> timeDat
 
 timeEffects <- list()
 timeSmryList <- list()
@@ -142,9 +156,11 @@ for (iv in interventions){
   timePlots <- list()
   for (lev in c("Low", "High")){
     privacy <- if (lev == "Low") 1.0 else 0.5
+    message("Time curves for ", iv$name, ", privacyVal ", privacy)
     sub <- timeDat[privacyVal == privacy & category %in% c(0, iv$cat)][, treated := category == iv$cat]
     test <- timeTest(sub, iv$timeSeed + (lev == "High"))
     effectRow(paste0("Time - ", iv$name, " (", tolower(privLabs[[lev]]), " privacy)"), test$obs, test$null) -> row
+    permutationResults[[row$label]] <- test
     timeEffects[[length(timeEffects) + 1]] <- row
 
     timeSummary(sub)[, category := if_else(treated, iv$name, paste("No", iv$name))] -> newData
@@ -166,8 +182,8 @@ for (iv in interventions){
       annotate("text", label = iv$name, x = treatTick, y = yBot, angle = 90, vjust = 1.4, hjust = 0,
                color = "black", size = 4, family = "Helvetica") -> timePlots[[lev]]
   }
-  sharedLegendGrid(timePlots, align = "v", ncol = 1)
-  ggsave(filename = file.path(imageDir, iv$timeFile), width = 7, height = 10, bg = bgFill)
+  timeGrid <- sharedLegendGrid(timePlots, align = "v", ncol = 1)
+  ggsave(filename = file.path(imageDir, iv$timeFile), plot = timeGrid, width = 7, height = 10, bg = bgFill)
 }
 
 #### EFFECT TABLE AND ARTIFACTS ####
@@ -175,7 +191,9 @@ for (iv in interventions){
 # rows 1-6 run level, 7-12 agent level, 13-18 time; replot_from_artifacts.R
 # relies on the run-level rows coming first
 effectTable <- rbind(rbindlist(runEffects), rbindlist(agentEffects), rbindlist(timeEffects))
+stopifnot(identical(names(permutationResults), effectTable$label))
 writePValueReport(effectTable, dataRoot)
+write.csv(runSmry, file.path(dataRoot, "run_summary.csv"), row.names = FALSE)
 write.csv(effectTable, file.path(dataRoot, "effect_size_summary.csv"), row.names = FALSE)
 
 timeSmry <- rbindlist(timeSmryList)
@@ -184,9 +202,11 @@ timeSmry <- rbindlist(timeSmryList)
 artifactRoot <- file.path(dataRoot, "analysis_artifacts")
 artifactDir <- file.path(artifactRoot, format(Sys.time(), "%Y%m%d_%H%M%S"))
 dir.create(artifactDir, recursive = TRUE, showWarnings = FALSE)
-invisible(file.copy(file.path(dataRoot, c("p_value_report.txt", "p_value_report.csv")), artifactDir))
+reports <- c("p_value_report.txt", "p_value_report.csv", "run_summary.csv", "effect_size_summary.csv")
+stopifnot(all(file.copy(file.path(dataRoot, reports), artifactDir)))
+saveRDS(permutationResults, file.path(artifactDir, "permutation_results.rds"))
 
-for (objName in c("effectTable", "controlSmry", "vpnDat", "deletionDat", "sharingDat", "timeSmry")){
+for (objName in c("effectTable", "preferenceAudit", "controlSmry", "vpnDat", "deletionDat", "sharingDat", "timeSmry")){
   saveRDS(get(objName), file.path(artifactDir, paste0(objName, ".rds")))
   write.csv(get(objName), file.path(artifactDir, paste0(objName, ".csv")), row.names = FALSE)
 }

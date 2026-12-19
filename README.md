@@ -38,9 +38,10 @@ tick 50 one intervention switches on:
 | `deletion` | Agents can make the incumbent delete their search history |
 | `sharing` | Agents can make the incumbent share their history with the entrant |
 
-Each run lasts 500 ticks. Each experiment runs 500 times: 250 runs at
-`privacyVal` 0.5 (more privacy-minded) and 250 at 1.0, with fresh random
-seeds per run.
+Each run lasts 500 ticks. Each experiment has three shards of 500 runs,
+giving 750 runs at `privacyVal` 0.5 (more privacy-minded) and 750 at 1.0
+(uniform preferences). See [the results log](RESULTS.md) for the December
+estimates and the check on agent preferences across repeated seeds.
 
 ## Repository layout
 
@@ -152,10 +153,12 @@ of `dataAnalysisPVal.R`, then:
 Rscript dataAnalysisPVal.R
 ```
 
-It compares each intervention with the baseline at three levels, using
-permutation tests throughout:
+The loader checks each run against its control row and requires one record
+per agent and tick. The analysis uses the engine recorded at the end of each
+tick in `output…`. Each agent carries equal weight regardless of query count.
+The three comparisons use permutation tests.
 
-- **Run level:** mean share of searches on the incumbent from tick 50 on,
+- **Run level:** mean share of agents on the incumbent from tick 50 on,
   separately for each `privacyVal`. Figures `vpnDist.png`,
   `deletionDist.png`, `sharingDist.png`.
 - **Agent level:** moving average of incumbent share along the agent privacy
@@ -165,6 +168,9 @@ permutation tests throughout:
   `privacyVal`. Figures `vpnTimeByPrivacy.png`, `DeletionTimeByPrivacy.png`,
   `SharingTimeByPrivacy.png`.
 
+Within each privacy level, the tests shuffle treatment labels among 300
+`seed1` groups (150 per arm), keeping all five runs of each group together.
+Run means use 1,500 permutations and the two curve tests each use 1,000.
 Reported p-values use `(b + 1) / (B + 1)`, where `b` is the number of
 permutations at least as extreme as the observed absolute statistic and `B`
 is the permutation count. Diagram labels show three decimal places, with
@@ -176,11 +182,22 @@ they do not enumerate the full permutation distribution. The summary
 keeps `p_approx = b / B` for diagnostics; `p_plus1` and the legacy `p_rank`
 column contain the corrected value. These are unadjusted p-values.
 
-Results go to `effect_size_summary.csv` in `dataRoot` (effect sizes,
-null-distribution quantiles and p-values), plus a timestamped
-`analysis_artifacts/` folder of plot-ready data and ggplot objects.
-`replot_from_artifacts.R` restyles the run-level plots from the latest one
-without rerunning the analysis.
+`run_summary.csv` gives the outcome distribution, the count of runs below
+50% incumbent usage and 95% Welch intervals for differences in mean usage
+based on the `seed1` group means. `effect_size_summary.csv` gives the test
+statistics, permutation null quantiles and p-values. A timestamped
+`analysis_artifacts/` folder stores these tables, `preferenceAudit.csv`
+(the number of agent IDs whose privacy index varies within each seed group),
+plot data and `permutation_results.rds` with all 18 sampled null distributions.
+
+To render the overview, individual density panels and agent comparisons
+from the latest snapshot, run
+
+```sh
+Rscript replot_from_artifacts.R
+Rscript replot_agent_comparisons.R
+Rscript replot_agent_comparisons_bw.R
+```
 
 ## Tests
 

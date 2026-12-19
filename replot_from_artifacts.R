@@ -11,7 +11,7 @@ suppressPackageStartupMessages(source(file.path(codeDir, "analysisFunctions.R"))
 
 args <- commandArgs(trailingOnly = TRUE)
 # dataAnalysisPVal.R writes its artifacts under its dataRoot
-artifacts_root <- file.path("~/ResearchCode/antitrust2-data", "analysis_artifacts")
+artifacts_root <- file.path("~/ResearchCode/antitrust2-data-v2", "analysis_artifacts")
 latest_ptr <- file.path(artifacts_root, "LATEST_ARTIFACT_DIR.txt")
 
 if (length(args) >= 1) {
@@ -33,6 +33,7 @@ if (length(args) >= 2) {
   out_dir <- file.path(artifact_dir, "replots")
 }
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
+pdf(NULL)
 
 read_obj <- function(name) {
   p <- file.path(artifact_dir, paste0(name, ".rds"))
@@ -71,6 +72,39 @@ save_plot <- function(p, name, w = 7, h = 7) {
   if (is.null(p)) return(FALSE)
   ggsave(filename = file.path(out_dir, name), plot = p, width = w, height = h, bg = "white")
   TRUE
+}
+
+# Compare the six mean differences on one scale. Older snapshots have no
+# run summary, so their original density plots can still be rendered.
+summary_path <- file.path(artifact_dir, "run_summary.csv")
+if (file.exists(summary_path)) {
+  summary <- fread(summary_path)
+  changes <- summary[experiment != "baseline"]
+  changes[, policy := factor(experiment, levels = c("sharing", "deletion", "vpn"),
+                             labels = c("Sharing", "Deletion", "VPN"))]
+  changes[, preferences := ifelse(privacyVal == 1, "Uniform preferences", "More privacy-conscious")]
+  overview <- ggplot(changes, aes(effect_pp, policy, colour = policy)) +
+    facet_grid(preferences ~ ., switch = "y") +
+    geom_vline(xintercept = 0, colour = "#74818B", linetype = 2) +
+    geom_segment(aes(x = ci95_low_pp, xend = ci95_high_pp, yend = policy), linewidth = 1.4) +
+    geom_point(size = 3.5) +
+    geom_text(aes(x = ifelse(effect_pp > 0, ci95_high_pp + .8, ci95_low_pp - .8),
+                  hjust = as.numeric(effect_pp < 0), label = sprintf("%+.2f", effect_pp)),
+              fontface = "bold", size = 4) +
+    scale_colour_manual(values = c(Sharing = "#B04518", Deletion = "#355C73", VPN = "#007568")) +
+    scale_x_continuous(limits = c(-15, 20), breaks = seq(-10, 15, 5)) +
+    labs(title = "Change in incumbent usage after intervention",
+         subtitle = "Difference from the entrant-only baseline, averaged over ticks 50–500",
+         x = "Percentage points", y = NULL,
+         caption = "Bars show 95% Welch intervals based on 150 seed groups per scenario and privacy level.") +
+    theme_minimal(base_size = 13) +
+    theme(legend.position = "none", panel.grid.minor = element_blank(),
+          panel.grid.major.y = element_blank(), strip.placement = "outside",
+          strip.text.y.left = element_text(angle = 0, face = "bold", hjust = 0),
+          plot.title = element_text(face = "bold"), plot.title.position = "plot",
+          plot.caption.position = "plot", plot.caption = element_text(hjust = 0),
+          plot.margin = margin(15, 20, 15, 20))
+  save_plot(overview, "intervention_effects.png", 11, 5.5)
 }
 
 # Single-panel density plots

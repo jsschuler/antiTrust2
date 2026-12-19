@@ -1,7 +1,12 @@
 # Rerun with the neighbour-scheduling fix: 12 containers, 3× runs
 
-**Status:** the step 1 code changes are made (branch `fix-neighbor-scheduling`).
-Steps 2 to 4 are still to do.
+**Completed 18 December 2026.** All 6,000 runs from model commit `8b4f069`
+passed the output checks. See [the December results](RESULTS.md) for the
+estimates. The design below describes the launch plan. In the saved data,
+agent preferences varied across repeats with the same `seed1` and
+`privacyVal`. The analysis keeps these runs together in permutations and
+interval estimates. The planned split between population and path variance
+cannot be estimated from this run.
 
 ## Why
 
@@ -165,10 +170,8 @@ mean alone describes those results poorly.
 (agents and network, set by `seed1`), each run 5 times per privacy level
 (`seed2`). The previous design was 5 populations × 50 reps.
 
-- **Why:** runs that share a population can be correlated, and the
-  permutation tests treat runs as independent. More populations with fewer
-  reps keeps runs close to independent. With 5 reps per population, the
-  rerun can still separate population variance from path variance.
+- **Why:** runs that share a population can be correlated. Using more
+  initial seeds with fewer repeats limits the impact of that dependence.
 - **In the old runs, the population did not matter.** The between-population
   share of variance was 0.00–0.01 in every cell. The fixed model's imitation
   may change that, and this design is robust either way.
@@ -176,6 +179,6 @@ mean alone describes those results poorly.
   in a shard share a `seed1`, and no two runs share a `seed2`. With the old
   1 to 10,000 range and replacement, 50 `seed1` draws would collide about 12%
   of the time.
-- **Paper:** the methods text should describe 50 populations × 5 reps per
-  shard, with 3 shards per experiment (150 populations and 1,500 runs per
-  experiment).
+- **Paper** — describe 50 initial seed groups × 5 runs per privacy level
+  per shard, with 3 shards per experiment (150 seed groups and 1,500 runs
+  per experiment). Report the preference check alongside the design.

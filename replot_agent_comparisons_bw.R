@@ -66,7 +66,7 @@ assembleAgentFigure <- function(panels, title, caption){
 
 main <- function(){
   args <- commandArgs(trailingOnly = TRUE)
-  artifactRoot <- path.expand("~/ResearchCode/antitrust2-data/analysis_artifacts")
+  artifactRoot <- path.expand("~/ResearchCode/antitrust2-data-v2/analysis_artifacts")
   artifactDir <- if (length(args) >= 1) path.expand(args[[1]]) else
     path.expand(readLines(file.path(artifactRoot, "LATEST_ARTIFACT_DIR.txt"), warn = FALSE)[1])
   outputDir <- if (length(args) >= 2) path.expand(args[[2]]) else

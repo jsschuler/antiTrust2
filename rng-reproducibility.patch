@@ -1,0 +1,101 @@
+--- a/sweepRecovery.jl
++++ b/sweepRecovery.jl
+@@ -35,13 +35,20 @@
+ end
+
+ function nextSweepStage(worker, state, codeDir)
+-    if state == :initGen
+-        return remotecall(Core.eval, worker, Main, :(googleGen()))
++    if state == :rowLoad
++        # Julia's default RNG belongs to a task. Keep the graph and agents
++        # in the same remote call as Random.seed!(seed1).
++        return remotecall(Core.eval, worker, Main, quote
++            include($(joinpath(codeDir, "parameterSet2.jl")))
++            include($(joinpath(codeDir, "objects2.jl")))
++            include($(joinpath(codeDir, "initFunctions.jl")))
++            googleGen()
++            include($(joinpath(codeDir, "searchFunctions.jl")))
++            include($(joinpath(codeDir, "agentGen.jl")))
++        end)
+     end
+     files = Dict(
+-        :rowLoad => "parameterSet2.jl", :paramGen => "objects2.jl",
+-        :objects => "initFunctions.jl", :Google => "searchFunctions.jl",
+-        :searchFuncs => "agentGen.jl", :agentGen => "modelFunctions.jl",
++        :agentGen => "modelFunctions.jl",
+         :modelFuncs => "NetPlot.jl", :svg => "modelMain.jl")
+     haskey(files, state) || error("Unexpected sweep stage: $state")
+     return remotecall(Base.include, worker, Main, joinpath(codeDir, files[state]))
+--- a/dataGen2.jl
++++ b/dataGen2.jl
+@@ -35,5 +35,5 @@
+ # replacement, 50 seed1 draws collide about 12% of the time).
+ seedRange=1:1_000_000_000
+ seed1Vec=sort(repeat(sample(seedRange,sweeps,replace=false),2*reps))
+-seed2Vec=rand(DiscreteUniform(1,10000),2*sweeps*reps)
++seed2Vec=sample(seedRange,2*sweeps*reps,replace=false)
+
+@@ -92,7 +92,6 @@
+                      deletionTick=[ticks.deletionTick], sharingTick=[ticks.sharingTick])
+
+ ctrlFrame=crossjoin(ctrlFrame,tickFrame)
+-ctrlFrame.seed2=sample(seedRange,size(ctrlFrame)[1],replace=false)
+ ctrlFrame.key=ctrlFrame.key.*string.(1:size(ctrlFrame)[1])
+ ctrlFrame[!,"initialized"]=repeat([false],size(ctrlFrame)[1])
+
+--- a/test/path_io.jl
++++ b/test/path_io.jl
+@@ -20,6 +20,9 @@
+                 @test isfile(control_file)
+                 control = JLD2.load(control_file, "ctrlFrame")
+                 @test nrow(control) > 0
++                @test allunique(control.seed2)
++                @test all(endswith(row.key, "-$(row.seed1)-$(row.seed2)-$i")
++                          for (i, row) in enumerate(eachrow(control)))
+                 @test nrow(CSV.read(joinpath(data_dir, "ctrl.csv"), DataFrame)) == nrow(control)
+
+                 # An exhausted queue exercises the sweep's control read/write without workers.
+--- /dev/null
++++ b/test/distributed_seeds.jl
+@@ -0,0 +1,41 @@
++# Run in a fresh Julia process. Each worker defines the model types once.
++using Distributed, JLD2, DataFrames, Dates, Test
++nprocs() == 1 && addprocs(4)
++@assert nworkers() == 4
++root = normpath(joinpath(@__DIR__, ".."))
++dir = mktempdir()
++ENV["ANTITRUST_DATA_DIR"] = dir
++ENV["ANTITRUST_CONTROL_FILE"] = joinpath(dir,"ctrl.jld2")
++control = DataFrame(dateTime=DateTime(2026,12,18), seed1=[5174473, 5174473, 5174473, 332211],
++  seed2=[790663890,790663890,68599013,790663890],key=["base","repeat","path","population"],
++  privacyVal=0.5, searchResolution=0.05, switchPct=0.05, agtCnt=20,
++  pctConnected=0.2, expDegree=4, β=0.5, searchQty=100,
++  modRun=15, order=0, initialized=false, duckTick=3,
++  vpnTick=-10, deletionTick=-10, sharingTick=7, complete=false)
++JLD2.jldsave(ENV["ANTITRUST_CONTROL_FILE"];ctrlFrame=control)
++include(joinpath(root,"mainSweep.jl"))
++snapshots = [remotecall_fetch(Core.eval, w, Main, :((
++  network=[(src(e),dst(e)) for e in edges(agtGraph)],
++  privacy=[a.privacy for a in agtList],
++  agents=[(a.privacy,params(a.betaObj),a.expUnif,a.expSubj,a.blissPoint) for a in agtList]
++  ))) for w in workers()]
++function lines(prefix, name)
++    f=joinpath(dir,prefix*name*".csv")
++    isfile(f) || return String[]
++    return [split(l,',';limit=2)[2] for l in readlines(f)]
++end
++@testset "Distributed sweep reproducibility" begin
++    base, repeated, path, population = snapshots
++    @test all(ctrlFrame.complete)
++    @test base == repeated
++    @test base == path
++    @test base.network != population.network
++    @test base.agents != population.agents
++    # The run key differs by design. Compare all other fields in file order.
++    for prefix in ("agents", "search", "output", "before", "after")
++        original = lines(prefix, "base")
++        @test !isempty(original)
++        @test original == lines(prefix, "repeat")
++    end
++    @test lines("search", "base") != lines("search", "path")
++end
